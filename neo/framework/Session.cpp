@@ -83,6 +83,16 @@ void RandomizeStack( void ) {
 	}
 }
 
+bool idSessionLocal::ShouldWaitForNextTic( void ) const {
+	if ( com_fixedTic.GetInteger() != 0 ) {
+		return false;
+	}
+	if ( readDemo && ( timeDemo != TD_NO || numDemoFrames == 1 ) ) {
+		return false;
+	}
+	return true;
+}
+
 /*
 =================
 Session_RescanSI_f
