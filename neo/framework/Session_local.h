@@ -143,6 +143,8 @@ public:
 
 	virtual const char *GetCurrentMapName();
 
+	virtual bool				ShouldWaitForNextTic( void ) const;
+
 	//=====================================
 
 	int					GetLocalClientNum();

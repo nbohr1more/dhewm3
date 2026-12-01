@@ -153,11 +153,11 @@ void idSIMD::Shutdown( void ) {
 
 idSIMDProcessor *p_simd;
 idSIMDProcessor *p_generic;
-int baseClocks = 0;
 
 #if defined(_MSC_VER) && defined(_M_IX86)
 
 #define TIME_TYPE int
+#define TIME_UNIT "cycles"
 
 #pragma warning(disable : 4731)     // frame pointer register 'ebx' modified by inline assembly code
 
@@ -186,6 +186,7 @@ int saved_ebx = 0;
 double ticksPerNanosecond;
 
 #define TIME_TYPE uint64_t
+#define TIME_UNIT "ticks"
 
 #define StartRecordTime( start )			\
 	start = mach_absolute_time();
@@ -193,9 +194,27 @@ double ticksPerNanosecond;
 #define StopRecordTime( end )				\
 	end = mach_absolute_time();
 
+#elif defined(__linux__)
+
+#define TIME_TYPE uint64_t
+#define TIME_UNIT "ns"
+
+static uint64_t SIMD_Nanoseconds( void ) {
+	struct timespec ts;
+	clock_gettime( CLOCK_MONOTONIC, &ts );
+	return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
+#define StartRecordTime( start )			\
+	start = SIMD_Nanoseconds();
+
+#define StopRecordTime( end )				\
+	end = SIMD_Nanoseconds();
+
 #else
 
 #define TIME_TYPE int
+#define TIME_UNIT "clcks"
 
 #define StartRecordTime( start )			\
 	start = 0;
@@ -204,6 +223,8 @@ double ticksPerNanosecond;
 	end = 1;
 
 #endif
+
+TIME_TYPE baseClocks = 0;
 
 #define GetBest( start, end, best )			\
 	if ( !best || end - start < best ) {	\
@@ -216,20 +237,36 @@ double ticksPerNanosecond;
 PrintClocks
 ============
 */
-void PrintClocks( const char *string, int dataCount, int clocks, int otherClocks = 0 ) {
+static bool simdTestOnlySlower = false;
+
+void PrintClocks( const char *string, int dataCount, TIME_TYPE clocks, TIME_TYPE otherClocks = 0 ) {
 	int i;
+	bool hasError = ( strstr( string, S_COLOR_RED "X" ) != NULL );
+
+	if ( simdTestOnlySlower && !otherClocks ) {
+		// Hide generic/reference rows in regressions-only mode.
+		return;
+	}
+
+	clocks = ( clocks > baseClocks ) ? clocks - baseClocks : 0;
+	if ( otherClocks ) {
+		otherClocks = ( otherClocks > baseClocks ) ? otherClocks - baseClocks : 0;
+		if ( simdTestOnlySlower && !hasError && clocks <= otherClocks ) {
+			return;
+		}
+	}
 
 	idLib::common->Printf( "%s", string );
 	for ( i = idStr::LengthWithoutColors(string); i < 48; i++ ) {
 		idLib::common->Printf(" ");
 	}
-	clocks -= baseClocks;
-	if ( otherClocks && clocks ) {
-		otherClocks -= baseClocks;
-		int p = (int) ( (float) ( otherClocks - clocks ) * 100.0f / (float) otherClocks );
-		idLib::common->Printf( "c = %4d, clcks = %5d, %d%%\n", dataCount, clocks, p );
+	if ( otherClocks > 0 ) {
+		int p = (int)( ( (double)otherClocks - (double)clocks ) * 100.0 / (double)otherClocks );
+		idLib::common->Printf( "c = %4d, %s = %5llu, %d%%\n", dataCount, TIME_UNIT,
+			(unsigned long long)clocks, p );
 	} else {
-		idLib::common->Printf( "c = %4d, clcks = %5d\n", dataCount, clocks );
+		idLib::common->Printf( "c = %4d, %s = %5llu\n", dataCount, TIME_UNIT,
+			(unsigned long long)clocks );
 	}
 }
 
@@ -239,7 +276,8 @@ GetBaseClocks
 ============
 */
 void GetBaseClocks( void ) {
-	int i, start, end, bestClocks;
+	int i;
+	TIME_TYPE start, end, bestClocks;
 
 	bestClocks = 0;
 	for ( i = 0; i < NUMTESTS; i++ ) {
@@ -4008,11 +4046,16 @@ void idSIMD::Test_f( const idCmdArgs &args ) {
 	p_simd = processor;
 	p_generic = generic;
 
-	if ( idStr::Length( args.Argv( 1 ) ) != 0 ) {
-		int cpuid = idLib::sys->GetProcessorId();
-		idStr argString = args.Args();
+	const char *simdArg = args.Argv( 1 );
+	simdTestOnlySlower = ( idStr::Icmp( simdArg, "slower" ) == 0 ||
+		idStr::Icmp( args.Argv( 2 ), "slower" ) == 0 );
+	if ( idStr::Icmp( simdArg, "slower" ) == 0 ) {
+		simdArg = "";
+	}
 
-		argString.Replace( " ", "" );
+	if ( idStr::Length( simdArg ) != 0 ) {
+		int cpuid = idLib::sys->GetProcessorId();
+		const char *argString = simdArg;
 
 		if ( idStr::Icmp( argString, "MMX" ) == 0 ) {
 			if ( !( cpuid & CPUID_MMX ) ) {
@@ -4060,9 +4103,9 @@ void idSIMD::Test_f( const idCmdArgs &args ) {
 			p_simd = new idSIMD_AltiVec();
 		} else {
 #if D3_HAVE_AVX2_SIMD
-			common->Printf( "invalid argument, use: MMX, 3DNow, SSE, SSE2, SSE3, AVX2, AltiVec\n" );
+			common->Printf( "invalid argument, use: testSIMD [MMX|3DNow|SSE|SSE2|SSE3|AVX2|AltiVec] [slower]\n" );
 #else
-			common->Printf( "invalid argument, use: MMX, 3DNow, SSE, SSE2, SSE3, AltiVec\n" );
+			common->Printf( "invalid argument, use: testSIMD [MMX|3DNow|SSE|SSE2|SSE3|AltiVec] [slower]\n" );
 #endif
 			return;
 		}
