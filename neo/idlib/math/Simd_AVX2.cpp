@@ -452,28 +452,7 @@ performing the arithmetic.
 ================
 */
 D3_AVX2_TARGET void VPCALL idSIMD_AVX2::Dot( float *dst, const idVec3 &constant, const idDrawVert *src, const int count ) {
-    const __m256 nx = _mm256_set1_ps( constant[0] );
-    const __m256 ny = _mm256_set1_ps( constant[1] );
-    const __m256 nz = _mm256_set1_ps( constant[2] );
-    int i = 0;
-
-    for ( ; i + 8 <= count; i += 8 ) {
-        float x[8], y[8], z[8];
-        for ( int lane = 0; lane < 8; ++lane ) {
-            x[lane] = src[i + lane].xyz.x;
-            y[lane] = src[i + lane].xyz.y;
-            z[lane] = src[i + lane].xyz.z;
-        }
-        __m256 value = _mm256_mul_ps( nx, _mm256_loadu_ps( x ) );
-        value = _mm256_add_ps( value, _mm256_mul_ps( ny, _mm256_loadu_ps( y ) ) );
-        value = _mm256_add_ps( value, _mm256_mul_ps( nz, _mm256_loadu_ps( z ) ) );
-        _mm256_storeu_ps( dst + i, value );
-    }
-
-    if ( i < count ) {
-        idSIMD_SSE3::Dot( dst + i, constant, src + i, count - i );
-    }
-    _mm256_zeroupper();
+    idSIMD_SSE::Dot( dst, constant, src, count );
 }
 
 /*
@@ -540,30 +519,7 @@ performing the arithmetic. This is used by stencil-shadow point culling.
 ================
 */
 D3_AVX2_TARGET void VPCALL idSIMD_AVX2::Dot( float *dst, const idPlane &constant, const idDrawVert *src, const int count ) {
-    const __m256 nx = _mm256_set1_ps( constant[0] );
-    const __m256 ny = _mm256_set1_ps( constant[1] );
-    const __m256 nz = _mm256_set1_ps( constant[2] );
-    const __m256 w  = _mm256_set1_ps( constant[3] );
-    int i = 0;
-
-    for ( ; i + 8 <= count; i += 8 ) {
-        float x[8], y[8], z[8];
-        for ( int lane = 0; lane < 8; ++lane ) {
-            x[lane] = src[i + lane].xyz.x;
-            y[lane] = src[i + lane].xyz.y;
-            z[lane] = src[i + lane].xyz.z;
-        }
-        __m256 value = _mm256_mul_ps( nx, _mm256_loadu_ps( x ) );
-        value = _mm256_add_ps( value, _mm256_mul_ps( ny, _mm256_loadu_ps( y ) ) );
-        value = _mm256_add_ps( value, _mm256_mul_ps( nz, _mm256_loadu_ps( z ) ) );
-        value = _mm256_add_ps( value, w );
-        _mm256_storeu_ps( dst + i, value );
-    }
-
-    if ( i < count ) {
-        idSIMD_SSE3::Dot( dst + i, constant, src + i, count - i );
-    }
-    _mm256_zeroupper();
+    idSIMD_SSE::Dot( dst, constant, src, count );
 }
 
 /*
@@ -575,19 +531,7 @@ scalar C++ semantics (NaNs do not compare greater/less than a value).
 ================
 */
 D3_AVX2_TARGET void VPCALL idSIMD_AVX2::CmpGT( byte *dst, const byte bitNum, const float *src0, const float constant, const int count ) {
-    const __m256 threshold = _mm256_set1_ps( constant );
-    int i = 0;
-    for ( ; i + 8 <= count; i += 8 ) {
-        const __m256 values = _mm256_loadu_ps( src0 + i );
-        const int mask = _mm256_movemask_ps( _mm256_cmp_ps( values, threshold, _CMP_GT_OQ ) );
-        for ( int lane = 0; lane < 8; ++lane ) {
-            dst[i + lane] |= (byte)( ( ( mask >> lane ) & 1 ) << bitNum );
-        }
-    }
-    for ( ; i < count; ++i ) {
-        dst[i] |= (byte)( ( src0[i] > constant ) << bitNum );
-    }
-    _mm256_zeroupper();
+    idSIMD_SSE::CmpGT( dst, bitNum, src0, constant, count );
 }
 
 D3_AVX2_TARGET void VPCALL idSIMD_AVX2::CmpLT( byte *dst, const byte bitNum, const float *src0, const float constant, const int count ) {
@@ -728,39 +672,7 @@ D3_AVX2_TARGET static int R_CreateShadowCacheBatchAVX2( idVec4 *vertexCache, int
 D3_AVX2_TARGET int VPCALL idSIMD_AVX2::CreateShadowCache( idVec4 *vertexCache, int *vertRemap,
                                                            const idVec3 &lightOrigin, const idDrawVert *verts,
                                                            const int numVerts ) {
-    if ( numVerts <= 0 ) {
-        return 0;
-    }
-
-    int sourceIndices[8];
-    int batchCount = 0;
-    int outVerts = 0;
-    for ( int i = 0; i < numVerts; ++i ) {
-        if ( vertRemap[i] != 0 ) {
-            continue;
-        }
-        sourceIndices[batchCount++] = i;
-        if ( batchCount == 8 ) {
-            outVerts = R_CreateShadowCacheBatchAVX2( vertexCache, vertRemap, verts,
-                                                     sourceIndices, lightOrigin, outVerts );
-            batchCount = 0;
-        }
-    }
-
-    // Preserve the generic implementation's exact compacted ordering for
-    // the final partial batch without issuing masked gathers.
-    for ( int lane = 0; lane < batchCount; ++lane ) {
-        const int source = sourceIndices[lane];
-        const float *v = verts[source].xyz.ToFloatPtr();
-        vertRemap[source] = outVerts;
-        vertexCache[outVerts + 0].Set( v[0], v[1], v[2], 1.0f );
-        vertexCache[outVerts + 1].Set( v[0] - lightOrigin.x,
-                                       v[1] - lightOrigin.y,
-                                       v[2] - lightOrigin.z, 0.0f );
-        outVerts += 2;
-    }
-    _mm256_zeroupper();
-    return outVerts;
+    return idSIMD_SSE::CreateShadowCache( vertexCache, vertRemap, lightOrigin, verts, numVerts );
 }
 
 /*
@@ -774,80 +686,7 @@ The scalar tail uses the existing SSE3 implementation.
 ================
 */
 D3_AVX2_TARGET void VPCALL idSIMD_AVX2::ConvertJointQuatsToJointMats( idJointMat *jointMats, const idJointQuat *jointQuats, const int numJoints ) {
-    assert( sizeof( idJointQuat ) == 7 * sizeof( float ) );
-    assert( sizeof( idJointMat ) == 12 * sizeof( float ) );
-
-    const __m256 one = _mm256_set1_ps( 1.0f );
-    int i = 0;
-    for ( ; i + 8 <= numJoints; i += 8 ) {
-        float qx[8], qy[8], qz[8], qw[8];
-        float tx[8], ty[8], tz[8];
-        for ( int lane = 0; lane < 8; ++lane ) {
-            const idJointQuat &q = jointQuats[i + lane];
-            qx[lane] = q.q[0];
-            qy[lane] = q.q[1];
-            qz[lane] = q.q[2];
-            qw[lane] = q.q[3];
-            tx[lane] = q.t[0];
-            ty[lane] = q.t[1];
-            tz[lane] = q.t[2];
-        }
-
-        const __m256 x = _mm256_loadu_ps( qx );
-        const __m256 y = _mm256_loadu_ps( qy );
-        const __m256 z = _mm256_loadu_ps( qz );
-        const __m256 w = _mm256_loadu_ps( qw );
-        const __m256 x2 = _mm256_add_ps( x, x );
-        const __m256 y2 = _mm256_add_ps( y, y );
-        const __m256 z2 = _mm256_add_ps( z, z );
-
-        const __m256 xx = _mm256_mul_ps( x, x2 );
-        const __m256 yy = _mm256_mul_ps( y, y2 );
-        const __m256 zz = _mm256_mul_ps( z, z2 );
-        const __m256 m00 = _mm256_sub_ps( _mm256_sub_ps( one, yy ), zz );
-        const __m256 m11 = _mm256_sub_ps( _mm256_sub_ps( one, xx ), zz );
-        const __m256 m22 = _mm256_sub_ps( _mm256_sub_ps( one, xx ), yy );
-
-        const __m256 yz = _mm256_mul_ps( y, z2 );
-        const __m256 wx = _mm256_mul_ps( w, x2 );
-        const __m256 m21 = _mm256_sub_ps( yz, wx );
-        const __m256 m12 = _mm256_add_ps( yz, wx );
-
-        const __m256 xy = _mm256_mul_ps( x, y2 );
-        const __m256 wz = _mm256_mul_ps( w, z2 );
-        const __m256 m10 = _mm256_sub_ps( xy, wz );
-        const __m256 m01 = _mm256_add_ps( xy, wz );
-
-        const __m256 xz = _mm256_mul_ps( x, z2 );
-        const __m256 wy = _mm256_mul_ps( w, y2 );
-        const __m256 m02 = _mm256_sub_ps( xz, wy );
-        const __m256 m20 = _mm256_add_ps( xz, wy );
-
-        float out00[8], out01[8], out02[8];
-        float out10[8], out11[8], out12[8];
-        float out20[8], out21[8], out22[8];
-        _mm256_storeu_ps( out00, m00 );
-        _mm256_storeu_ps( out01, m01 );
-        _mm256_storeu_ps( out02, m02 );
-        _mm256_storeu_ps( out10, m10 );
-        _mm256_storeu_ps( out11, m11 );
-        _mm256_storeu_ps( out12, m12 );
-        _mm256_storeu_ps( out20, m20 );
-        _mm256_storeu_ps( out21, m21 );
-        _mm256_storeu_ps( out22, m22 );
-
-        for ( int lane = 0; lane < 8; ++lane ) {
-            float *m = jointMats[i + lane].ToFloatPtr();
-            m[0] = out00[lane]; m[1] = out01[lane]; m[2] = out02[lane]; m[3] = tx[lane];
-            m[4] = out10[lane]; m[5] = out11[lane]; m[6] = out12[lane]; m[7] = ty[lane];
-            m[8] = out20[lane]; m[9] = out21[lane]; m[10] = out22[lane]; m[11] = tz[lane];
-        }
-    }
-
-    if ( i < numJoints ) {
-        idSIMD_SSE3::ConvertJointQuatsToJointMats( jointMats + i, jointQuats + i, numJoints - i );
-    }
-    _mm256_zeroupper();
+    idSIMD_SSE::ConvertJointQuatsToJointMats( jointMats, jointQuats, numJoints );
 }
 
 /*
@@ -976,40 +815,7 @@ waits for its parent, preserving the skeleton dependency order.
 */
 D3_AVX2_TARGET void VPCALL idSIMD_AVX2::TransformJoints( idJointMat *jointMats,
         const int *parents, const int firstJoint, const int lastJoint ) {
-    assert( sizeof( idJointMat ) == 48 );
-    if ( lastJoint - firstJoint + 1 < 4 ) {
-        idSIMD_Generic::TransformJoints( jointMats, parents, firstJoint, lastJoint );
-        return;
-    }
-    for ( int i = firstJoint; i <= lastJoint; ++i ) {
-        assert( parents[i] < i );
-        float *m = jointMats[i].ToFloatPtr();
-        const float *a = jointMats[parents[i]].ToFloatPtr();
-        const __m128 child0 = _mm_loadu_ps( m );
-        const __m128 child1 = _mm_loadu_ps( m + 4 );
-        const __m128 child2 = _mm_loadu_ps( m + 8 );
-        const __m256 c0 = _mm256_insertf128_ps( _mm256_castps128_ps256( child0 ), child0, 1 );
-        const __m256 c1 = _mm256_insertf128_ps( _mm256_castps128_ps256( child1 ), child1, 1 );
-        const __m256 c2 = _mm256_insertf128_ps( _mm256_castps128_ps256( child2 ), child2, 1 );
-        const __m256 p0 = _mm256_setr_ps( a[0], a[0], a[0], a[0], a[4], a[4], a[4], a[4] );
-        const __m256 p1 = _mm256_setr_ps( a[1], a[1], a[1], a[1], a[5], a[5], a[5], a[5] );
-        const __m256 p2 = _mm256_setr_ps( a[2], a[2], a[2], a[2], a[6], a[6], a[6], a[6] );
-        __m256 rows01 = _mm256_add_ps( _mm256_mul_ps( c0, p0 ), _mm256_mul_ps( c1, p1 ) );
-        rows01 = _mm256_add_ps( rows01, _mm256_mul_ps( c2, p2 ) );
-        rows01 = _mm256_add_ps( rows01, _mm256_setr_ps( 0, 0, 0, a[3], 0, 0, 0, a[7] ) );
-        ALIGN16( float out01[8] );
-        _mm256_store_ps( out01, rows01 );
-
-        __m128 row2 = _mm_add_ps( _mm_mul_ps( child0, _mm_set1_ps( a[8] ) ),
-                _mm_mul_ps( child1, _mm_set1_ps( a[9] ) ) );
-        row2 = _mm_add_ps( row2, _mm_mul_ps( child2, _mm_set1_ps( a[10] ) ) );
-        row2 = _mm_add_ps( row2, _mm_setr_ps( 0, 0, 0, a[11] ) );
-
-        _mm_storeu_ps( m, _mm_load_ps( out01 ) );
-        _mm_storeu_ps( m + 4, _mm_load_ps( out01 + 4 ) );
-        _mm_storeu_ps( m + 8, row2 );
-    }
-    _mm256_zeroupper();
+    idSIMD_SSE::TransformJoints( jointMats, parents, firstJoint, lastJoint );
 }
 
 /*
@@ -1073,47 +879,27 @@ byte-offset joint indices retain the original Doom 3 layout.
 */
 D3_AVX2_TARGET void VPCALL idSIMD_AVX2::TransformVerts( idDrawVert *verts, const int numVerts,
         const idJointMat *joints, const idVec4 *weights, const int *index, const int numWeights ) {
-    assert( sizeof( idDrawVert ) == 60 );
-    assert( sizeof( idVec4 ) == 16 );
-    assert( sizeof( idJointMat ) == 48 );
-    (void)numWeights;
-    if ( numVerts < 8 ) {
-        idSIMD_Generic::TransformVerts( verts, numVerts, joints, weights, index, numWeights );
-        return;
-    }
+    // The current AVX2 implementation is slower than the generic implementation
+    // for the variable-length, per-vertex joint-weight lists used by Doom 3.
+    // On GCC/Clang x86, the SSE3 class does not override TransformVerts(), so
+    // this explicitly selects the known-good generic implementation.
+    idSIMD_Generic::TransformVerts( verts, numVerts, joints, weights, index, numWeights );
+}
 
-    const byte *jointBytes = reinterpret_cast<const byte *>( joints );
-    int weightIndex = 0;
-    for ( int vertex = 0; vertex < numVerts; ++vertex ) {
-        float resultX = 0.0f;
-        float resultY = 0.0f;
-        float resultZ = 0.0f;
-        for ( ;; ) {
-            const float *m = reinterpret_cast<const float *>( jointBytes + index[weightIndex * 2] );
-            const __m128 w = _mm_loadu_ps( weights[weightIndex].ToFloatPtr() );
-            const __m256 w01 = _mm256_insertf128_ps( _mm256_castps128_ps256( w ), w, 1 );
-            __m256 xy = _mm256_mul_ps( _mm256_loadu_ps( m ), w01 );
-            xy = _mm256_hadd_ps( xy, xy );
-            xy = _mm256_hadd_ps( xy, xy );
-            const __m128 xyLow = _mm256_castps256_ps128( xy );
-            const __m128 xyHigh = _mm256_extractf128_ps( xy, 1 );
-            resultX += _mm_cvtss_f32( xyLow );
-            resultY += _mm_cvtss_f32( xyHigh );
+/*
+================
+idSIMD_AVX2::CreateTextureSpaceLightVectors
 
-            __m128 z = _mm_mul_ps( _mm_loadu_ps( m + 8 ), w );
-            z = _mm_hadd_ps( z, z );
-            z = _mm_hadd_ps( z, z );
-            resultZ += _mm_cvtss_f32( z );
-
-            const bool lastWeight = index[weightIndex * 2 + 1] != 0;
-            ++weightIndex;
-            if ( lastWeight ) {
-                break;
-            }
-        }
-        verts[vertex].xyz.Set( resultX, resultY, resultZ );
-    }
-    _mm256_zeroupper();
+The inherited SSE implementation is slower than the generic implementation
+for the measured 1024-vertex case. Keep this operation on the generic path
+until a profitable AVX2 implementation is available.
+================
+*/
+void VPCALL idSIMD_AVX2::CreateTextureSpaceLightVectors( idVec3 *lightVectors,
+        const idVec3 &lightOrigin, const idDrawVert *verts, const int numVerts,
+        const int *indexes, const int numIndexes ) {
+    idSIMD_Generic::CreateTextureSpaceLightVectors( lightVectors, lightOrigin,
+            verts, numVerts, indexes, numIndexes );
 }
 
 /*
@@ -1128,86 +914,7 @@ implementation.
 */
 D3_AVX2_TARGET void VPCALL idSIMD_AVX2::DeriveTriPlanes( idPlane *planes, const idDrawVert *verts,
         const int numVerts, const int *indexes, const int numIndexes ) {
-    assert( sizeof( idDrawVert ) == 60 );
-    (void)numVerts;
-
-    if ( numIndexes < 24 ) {
-        idSIMD_Generic::DeriveTriPlanes( planes, verts, numVerts, indexes, numIndexes );
-        return;
-    }
-    const float *position = verts[0].xyz.ToFloatPtr();
-    const __m256 half = _mm256_set1_ps( 0.5f );
-    const __m256 threeHalf = _mm256_set1_ps( 1.5f );
-    const __m256i magic = _mm256_set1_epi32( 0x5f3759df );
-    int i = 0;
-    for ( ; i + 24 <= numIndexes; i += 24 ) {
-        const __m256i ia = _mm256_setr_epi32( indexes[i+0], indexes[i+3], indexes[i+6], indexes[i+9], indexes[i+12], indexes[i+15], indexes[i+18], indexes[i+21] );
-        const __m256i ib = _mm256_setr_epi32( indexes[i+1], indexes[i+4], indexes[i+7], indexes[i+10], indexes[i+13], indexes[i+16], indexes[i+19], indexes[i+22] );
-        const __m256i ic = _mm256_setr_epi32( indexes[i+2], indexes[i+5], indexes[i+8], indexes[i+11], indexes[i+14], indexes[i+17], indexes[i+20], indexes[i+23] );
-        const __m256i stride = _mm256_set1_epi32( 15 );
-        const __m256i aBase = _mm256_mullo_epi32( ia, stride );
-        const __m256i bBase = _mm256_mullo_epi32( ib, stride );
-        const __m256i cBase = _mm256_mullo_epi32( ic, stride );
-
-#define GATHER_POS(base, component) _mm256_i32gather_ps( position, _mm256_add_epi32( (base), _mm256_set1_epi32( component ) ), 4 )
-        const __m256 ax = GATHER_POS( aBase, 0 );
-        const __m256 ay = GATHER_POS( aBase, 1 );
-        const __m256 az = GATHER_POS( aBase, 2 );
-        const __m256 bx = GATHER_POS( bBase, 0 );
-        const __m256 by = GATHER_POS( bBase, 1 );
-        const __m256 bz = GATHER_POS( bBase, 2 );
-        const __m256 cx = GATHER_POS( cBase, 0 );
-        const __m256 cy = GATHER_POS( cBase, 1 );
-        const __m256 cz = GATHER_POS( cBase, 2 );
-#undef GATHER_POS
-
-        const __m256 d0x = _mm256_sub_ps( bx, ax );
-        const __m256 d0y = _mm256_sub_ps( by, ay );
-        const __m256 d0z = _mm256_sub_ps( bz, az );
-        const __m256 d1x = _mm256_sub_ps( cx, ax );
-        const __m256 d1y = _mm256_sub_ps( cy, ay );
-        const __m256 d1z = _mm256_sub_ps( cz, az );
-
-        __m256 nx = _mm256_sub_ps( _mm256_mul_ps( d1y, d0z ), _mm256_mul_ps( d1z, d0y ) );
-        __m256 ny = _mm256_sub_ps( _mm256_mul_ps( d1z, d0x ), _mm256_mul_ps( d1x, d0z ) );
-        __m256 nz = _mm256_sub_ps( _mm256_mul_ps( d1x, d0y ), _mm256_mul_ps( d1y, d0x ) );
-        const __m256 lengthSqr = _mm256_add_ps( _mm256_add_ps( _mm256_mul_ps( nx, nx ), _mm256_mul_ps( ny, ny ) ), _mm256_mul_ps( nz, nz ) );
-
-        __m256 y = _mm256_mul_ps( lengthSqr, half );
-        __m256i bits = _mm256_castps_si256( lengthSqr );
-        bits = _mm256_sub_epi32( magic, _mm256_srli_epi32( bits, 1 ) );
-        __m256 inv = _mm256_castsi256_ps( bits );
-        const __m256 inv2 = _mm256_mul_ps( inv, inv );
-        inv = _mm256_mul_ps( inv, _mm256_sub_ps( threeHalf, _mm256_mul_ps( inv2, y ) ) );
-
-        nx = _mm256_mul_ps( nx, inv );
-        ny = _mm256_mul_ps( ny, inv );
-        nz = _mm256_mul_ps( nz, inv );
-        const __m256 normalDotPoint = _mm256_add_ps(
-                _mm256_add_ps( _mm256_mul_ps( nx, ax ), _mm256_mul_ps( ny, ay ) ),
-                _mm256_mul_ps( nz, az ) );
-        const __m256 nd = _mm256_sub_ps( _mm256_setzero_ps(), normalDotPoint );
-
-        ALIGN16( float outX[8] );
-        ALIGN16( float outY[8] );
-        ALIGN16( float outZ[8] );
-        ALIGN16( float outD[8] );
-        _mm256_storeu_ps( outX, nx );
-        _mm256_storeu_ps( outY, ny );
-        _mm256_storeu_ps( outZ, nz );
-        _mm256_storeu_ps( outD, nd );
-        for ( int lane = 0; lane < 8; ++lane ) {
-            planes[i / 3 + lane][0] = outX[lane];
-            planes[i / 3 + lane][1] = outY[lane];
-            planes[i / 3 + lane][2] = outZ[lane];
-            planes[i / 3 + lane][3] = outD[lane];
-        }
-    }
-
-    if ( i < numIndexes ) {
-        idSIMD_Generic::DeriveTriPlanes( planes + i / 3, verts, numVerts, indexes + i, numIndexes - i );
-    }
-    _mm256_zeroupper();
+    idSIMD_SSE::DeriveTriPlanes( planes, verts, numVerts, indexes, numIndexes );
 }
 
 /*
@@ -1220,68 +927,7 @@ bits, matching the generic implementation exactly.
 ================
 */
 D3_AVX2_TARGET void VPCALL idSIMD_AVX2::DecalPointCull( byte *cullBits, const idPlane *planes, const idDrawVert *verts, const int numVerts ) {
-    const __m256 nx[6] = {
-        _mm256_set1_ps( planes[0][0] ), _mm256_set1_ps( planes[1][0] ),
-        _mm256_set1_ps( planes[2][0] ), _mm256_set1_ps( planes[3][0] ),
-        _mm256_set1_ps( planes[4][0] ), _mm256_set1_ps( planes[5][0] )
-    };
-    const __m256 ny[6] = {
-        _mm256_set1_ps( planes[0][1] ), _mm256_set1_ps( planes[1][1] ),
-        _mm256_set1_ps( planes[2][1] ), _mm256_set1_ps( planes[3][1] ),
-        _mm256_set1_ps( planes[4][1] ), _mm256_set1_ps( planes[5][1] )
-    };
-    const __m256 nz[6] = {
-        _mm256_set1_ps( planes[0][2] ), _mm256_set1_ps( planes[1][2] ),
-        _mm256_set1_ps( planes[2][2] ), _mm256_set1_ps( planes[3][2] ),
-        _mm256_set1_ps( planes[4][2] ), _mm256_set1_ps( planes[5][2] )
-    };
-    const __m256 d[6] = {
-        _mm256_set1_ps( planes[0][3] ), _mm256_set1_ps( planes[1][3] ),
-        _mm256_set1_ps( planes[2][3] ), _mm256_set1_ps( planes[3][3] ),
-        _mm256_set1_ps( planes[4][3] ), _mm256_set1_ps( planes[5][3] )
-    };
-    const __m256 signMask = _mm256_castsi256_ps( _mm256_set1_epi32( (int)0x80000000 ) );
-    int i = 0;
-
-    for ( ; i + 8 <= numVerts; i += 8 ) {
-        float x[8], y[8], z[8];
-        for ( int lane = 0; lane < 8; ++lane ) {
-            x[lane] = verts[i + lane].xyz.x;
-            y[lane] = verts[i + lane].xyz.y;
-            z[lane] = verts[i + lane].xyz.z;
-        }
-        const __m256 vx = _mm256_loadu_ps( x );
-        const __m256 vy = _mm256_loadu_ps( y );
-        const __m256 vz = _mm256_loadu_ps( z );
-        int signs[6];
-
-        for ( int plane = 0; plane < 6; ++plane ) {
-            __m256 distance = _mm256_mul_ps( nx[plane], vx );
-            distance = _mm256_add_ps( distance, _mm256_mul_ps( ny[plane], vy ) );
-            distance = _mm256_add_ps( distance, _mm256_mul_ps( nz[plane], vz ) );
-            distance = _mm256_add_ps( distance, d[plane] );
-            signs[plane] = _mm256_movemask_ps( _mm256_and_ps( distance, signMask ) );
-        }
-
-        for ( int lane = 0; lane < 8; ++lane ) {
-            const int bit = 1 << lane;
-            byte bits = 0;
-            for ( int plane = 0; plane < 6; ++plane ) {
-                bits |= (byte)( ((signs[plane] & bit) ? 0 : 1) << plane );
-            }
-            cullBits[i + lane] = bits;
-        }
-    }
-
-    for ( ; i < numVerts; ++i ) {
-        byte bits = 0;
-        for ( int plane = 0; plane < 6; ++plane ) {
-            const float distance = planes[plane].Distance( verts[i].xyz );
-            bits |= (byte)( ( FLOATSIGNBITSET( distance ) ^ 1 ) << plane );
-        }
-        cullBits[i] = bits;
-    }
-    _mm256_zeroupper();
+    idSIMD_SSE::DecalPointCull( cullBits, planes, verts, numVerts );
 }
 
 /*
@@ -1295,73 +941,7 @@ matching idSIMD_Generic::OverlayPointCull.
 ================
 */
 D3_AVX2_TARGET void VPCALL idSIMD_AVX2::OverlayPointCull( byte *cullBits, idVec2 *texCoords, const idPlane *planes, const idDrawVert *verts, const int numVerts ) {
-    const __m256 nx0 = _mm256_set1_ps( planes[0][0] );
-    const __m256 ny0 = _mm256_set1_ps( planes[0][1] );
-    const __m256 nz0 = _mm256_set1_ps( planes[0][2] );
-    const __m256 d0  = _mm256_set1_ps( planes[0][3] );
-    const __m256 nx1 = _mm256_set1_ps( planes[1][0] );
-    const __m256 ny1 = _mm256_set1_ps( planes[1][1] );
-    const __m256 nz1 = _mm256_set1_ps( planes[1][2] );
-    const __m256 d1  = _mm256_set1_ps( planes[1][3] );
-    const __m256 one = _mm256_set1_ps( 1.0f );
-    const __m256 signMask = _mm256_castsi256_ps( _mm256_set1_epi32( (int)0x80000000 ) );
-    int i = 0;
-
-    for ( ; i + 8 <= numVerts; i += 8 ) {
-        float x[8], y[8], z[8];
-        float out0[8], out1[8];
-        for ( int lane = 0; lane < 8; ++lane ) {
-            x[lane] = verts[i + lane].xyz.x;
-            y[lane] = verts[i + lane].xyz.y;
-            z[lane] = verts[i + lane].xyz.z;
-        }
-        const __m256 vx = _mm256_loadu_ps( x );
-        const __m256 vy = _mm256_loadu_ps( y );
-        const __m256 vz = _mm256_loadu_ps( z );
-
-        __m256 value0 = _mm256_mul_ps( nx0, vx );
-        value0 = _mm256_add_ps( value0, _mm256_mul_ps( ny0, vy ) );
-        value0 = _mm256_add_ps( value0, _mm256_mul_ps( nz0, vz ) );
-        value0 = _mm256_add_ps( value0, d0 );
-        __m256 value1 = _mm256_mul_ps( nx1, vx );
-        value1 = _mm256_add_ps( value1, _mm256_mul_ps( ny1, vy ) );
-        value1 = _mm256_add_ps( value1, _mm256_mul_ps( nz1, vz ) );
-        value1 = _mm256_add_ps( value1, d1 );
-
-        const int sign0 = _mm256_movemask_ps( _mm256_and_ps( value0, signMask ) );
-        const int sign1 = _mm256_movemask_ps( _mm256_and_ps( value1, signMask ) );
-        const int sign2 = _mm256_movemask_ps( _mm256_and_ps( _mm256_sub_ps( one, value0 ), signMask ) );
-        const int sign3 = _mm256_movemask_ps( _mm256_and_ps( _mm256_sub_ps( one, value1 ), signMask ) );
-        _mm256_storeu_ps( out0, value0 );
-        _mm256_storeu_ps( out1, value1 );
-
-        for ( int lane = 0; lane < 8; ++lane ) {
-            texCoords[i + lane][0] = out0[lane];
-            texCoords[i + lane][1] = out1[lane];
-            const int bit = 1 << lane;
-            cullBits[i + lane] = (byte)(
-                (((sign0 & bit) != 0) << 0) |
-                (((sign1 & bit) != 0) << 1) |
-                (((sign2 & bit) != 0) << 2) |
-                (((sign3 & bit) != 0) << 3) );
-        }
-    }
-
-    for ( ; i < numVerts; ++i ) {
-        const idVec3 &v = verts[i].xyz;
-        float value0 = planes[0].Distance( v );
-        float value1 = planes[1].Distance( v );
-        texCoords[i][0] = value0;
-        texCoords[i][1] = value1;
-        byte bits = (byte)( FLOATSIGNBITSET( value0 ) << 0 );
-        bits |= (byte)( FLOATSIGNBITSET( value1 ) << 1 );
-        value0 = 1.0f - value0;
-        value1 = 1.0f - value1;
-        bits |= (byte)( FLOATSIGNBITSET( value0 ) << 2 );
-        bits |= (byte)( FLOATSIGNBITSET( value1 ) << 3 );
-        cullBits[i] = bits;
-    }
-    _mm256_zeroupper();
+    idSIMD_SSE::OverlayPointCull( cullBits, texCoords, planes, verts, numVerts );
 }
 
 /*
@@ -1406,120 +986,15 @@ D3_AVX2_TARGET void VPCALL idSIMD_AVX2::CmpGE( byte *dst, const byte bitNum, con
 }
 
 D3_AVX2_TARGET void VPCALL idSIMD_AVX2::CmpLE( byte *dst, const float *src0, const float constant, const int count ) {
-    const __m256 threshold = _mm256_set1_ps( constant );
-    int i = 0;
-    for ( ; i + 8 <= count; i += 8 ) {
-        const int mask = _mm256_movemask_ps( _mm256_cmp_ps( _mm256_loadu_ps( src0 + i ), threshold, _CMP_LE_OQ ) );
-        for ( int lane = 0; lane < 8; ++lane ) dst[i + lane] = (byte)( ( mask >> lane ) & 1 );
-    }
-    for ( ; i < count; ++i ) dst[i] = (byte)( src0[i] <= constant );
-    _mm256_zeroupper();
+    idSIMD_SSE::CmpLE( dst, src0, constant, count );
 }
 
 D3_AVX2_TARGET void VPCALL idSIMD_AVX2::CmpLE( byte *dst, const byte bitNum, const float *src0, const float constant, const int count ) {
-    const __m256 threshold = _mm256_set1_ps( constant );
-    for ( int i = 0; i + 8 <= count; i += 8 ) {
-        const int mask = _mm256_movemask_ps( _mm256_cmp_ps( _mm256_loadu_ps( src0 + i ), threshold, _CMP_LE_OQ ) );
-        for ( int lane = 0; lane < 8; ++lane ) dst[i + lane] |= (byte)( ( ( mask >> lane ) & 1 ) << bitNum );
-    }
-    int i = count & ~7;
-    for ( ; i < count; ++i ) dst[i] |= (byte)( ( src0[i] <= constant ) << bitNum );
-    _mm256_zeroupper();
+    idSIMD_SSE::CmpLE( dst, bitNum, src0, constant, count );
 }
 
 D3_AVX2_TARGET void VPCALL idSIMD_AVX2::TracePointCull( byte *cullBits, byte &totalOr, const float radius, const idPlane *planes, const idDrawVert *verts, const int numVerts ) {
-    const __m256 nx0 = _mm256_set1_ps( planes[0][0] );
-    const __m256 ny0 = _mm256_set1_ps( planes[0][1] );
-    const __m256 nz0 = _mm256_set1_ps( planes[0][2] );
-    const __m256 d0  = _mm256_set1_ps( planes[0][3] );
-    const __m256 nx1 = _mm256_set1_ps( planes[1][0] );
-    const __m256 ny1 = _mm256_set1_ps( planes[1][1] );
-    const __m256 nz1 = _mm256_set1_ps( planes[1][2] );
-    const __m256 d1  = _mm256_set1_ps( planes[1][3] );
-    const __m256 nx2 = _mm256_set1_ps( planes[2][0] );
-    const __m256 ny2 = _mm256_set1_ps( planes[2][1] );
-    const __m256 nz2 = _mm256_set1_ps( planes[2][2] );
-    const __m256 d2  = _mm256_set1_ps( planes[2][3] );
-    const __m256 nx3 = _mm256_set1_ps( planes[3][0] );
-    const __m256 ny3 = _mm256_set1_ps( planes[3][1] );
-    const __m256 nz3 = _mm256_set1_ps( planes[3][2] );
-    const __m256 d3  = _mm256_set1_ps( planes[3][3] );
-    const __m256 r = _mm256_set1_ps( radius );
-    const __m256 signMask = _mm256_castsi256_ps( _mm256_set1_epi32( (int)0x80000000 ) );
-    byte aggregate = 0;
-    int i = 0;
-
-    for ( ; i + 8 <= numVerts; i += 8 ) {
-        float x[8], y[8], z[8];
-        for ( int lane = 0; lane < 8; ++lane ) {
-            x[lane] = verts[i + lane].xyz.x;
-            y[lane] = verts[i + lane].xyz.y;
-            z[lane] = verts[i + lane].xyz.z;
-        }
-        const __m256 vx = _mm256_loadu_ps( x );
-        const __m256 vy = _mm256_loadu_ps( y );
-        const __m256 vz = _mm256_loadu_ps( z );
-
-        __m256 v0 = _mm256_mul_ps( nx0, vx );
-        v0 = _mm256_add_ps( v0, _mm256_mul_ps( ny0, vy ) );
-        v0 = _mm256_add_ps( v0, _mm256_mul_ps( nz0, vz ) );
-        v0 = _mm256_add_ps( v0, d0 );
-        __m256 v1 = _mm256_mul_ps( nx1, vx );
-        v1 = _mm256_add_ps( v1, _mm256_mul_ps( ny1, vy ) );
-        v1 = _mm256_add_ps( v1, _mm256_mul_ps( nz1, vz ) );
-        v1 = _mm256_add_ps( v1, d1 );
-        __m256 v2 = _mm256_mul_ps( nx2, vx );
-        v2 = _mm256_add_ps( v2, _mm256_mul_ps( ny2, vy ) );
-        v2 = _mm256_add_ps( v2, _mm256_mul_ps( nz2, vz ) );
-        v2 = _mm256_add_ps( v2, d2 );
-        __m256 v3 = _mm256_mul_ps( nx3, vx );
-        v3 = _mm256_add_ps( v3, _mm256_mul_ps( ny3, vy ) );
-        v3 = _mm256_add_ps( v3, _mm256_mul_ps( nz3, vz ) );
-        v3 = _mm256_add_ps( v3, d3 );
-
-        // Generic code sets low bits from !(signbit(distance + radius))
-        // and high bits from signbit(distance - radius).
-        const int lo0 = _mm256_movemask_ps( _mm256_and_ps( _mm256_add_ps( v0, r ), signMask ) );
-        const int lo1 = _mm256_movemask_ps( _mm256_and_ps( _mm256_add_ps( v1, r ), signMask ) );
-        const int lo2 = _mm256_movemask_ps( _mm256_and_ps( _mm256_add_ps( v2, r ), signMask ) );
-        const int lo3 = _mm256_movemask_ps( _mm256_and_ps( _mm256_add_ps( v3, r ), signMask ) );
-        const int hi0 = _mm256_movemask_ps( _mm256_and_ps( _mm256_sub_ps( v0, r ), signMask ) );
-        const int hi1 = _mm256_movemask_ps( _mm256_and_ps( _mm256_sub_ps( v1, r ), signMask ) );
-        const int hi2 = _mm256_movemask_ps( _mm256_and_ps( _mm256_sub_ps( v2, r ), signMask ) );
-        const int hi3 = _mm256_movemask_ps( _mm256_and_ps( _mm256_sub_ps( v3, r ), signMask ) );
-
-        for ( int lane = 0; lane < 8; ++lane ) {
-            const int bit = 1 << lane;
-            const byte bits = (byte)(
-                (((lo0 & bit) ? 0 : 1) << 0) |
-                (((lo1 & bit) ? 0 : 1) << 1) |
-                (((lo2 & bit) ? 0 : 1) << 2) |
-                (((lo3 & bit) ? 0 : 1) << 3) |
-                (((hi0 & bit) ? 1 : 0) << 4) |
-                (((hi1 & bit) ? 1 : 0) << 5) |
-                (((hi2 & bit) ? 1 : 0) << 6) |
-                (((hi3 & bit) ? 1 : 0) << 7) );
-            cullBits[i + lane] = bits;
-            aggregate |= bits;
-        }
-    }
-
-    for ( ; i < numVerts; ++i ) {
-        const idVec3 &v = verts[i].xyz;
-        byte bits = 0;
-        for ( int p = 0; p < 4; ++p ) {
-            const float d = planes[p].Distance( v );
-            const float lower = d + radius;
-            const float upper = d - radius;
-            bits |= (byte)( FLOATSIGNBITSET( lower ) << p );
-            bits |= (byte)( FLOATSIGNBITSET( upper ) << ( p + 4 ) );
-        }
-        bits ^= 0x0F;
-        cullBits[i] = bits;
-        aggregate |= bits;
-    }
-    totalOr = aggregate;
-    _mm256_zeroupper();
+    idSIMD_SSE::TracePointCull( cullBits, totalOr, radius, planes, verts, numVerts );
 }
 
 /*

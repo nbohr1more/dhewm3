@@ -156,6 +156,9 @@ public:
 
 	virtual int		GetSaveGameVersion( void ) = 0;
 
+	// returns false when timedemo, single-frame demoshot, or com_fixedTic wants uncapped frames
+	virtual bool				ShouldWaitForNextTic( void ) const = 0;
+
 	// The render world and sound world used for this session.
 	idRenderWorld *	rw;
 	idSoundWorld *	sw;
